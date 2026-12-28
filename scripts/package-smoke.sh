@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Keep external package operations bounded so a stalled registry or consumer
+# install cannot leave the CI job waiting indefinitely.
+command_timeout="${PACKAGE_SMOKE_TIMEOUT:-120s}"
 package_dir="$(mktemp -d)"
 trap 'rm -rf "$package_dir"' EXIT
 
-package_file="$(npm pack --pack-destination "$package_dir" | tail -n 1)"
+package_file="$(perl -e 'alarm shift; exec @ARGV' "${command_timeout%s}" npm pack --pack-destination "$package_dir" | tail -n 1)"
 tar -tzf "$package_dir/$package_file" | sed 's#^package/##' | sort > "$package_dir/manifest.txt"
 for runtime_file in dist/index.js dist/index.d.ts dist/cli.js dist/cli.d.ts; do
   grep -Fx "$runtime_file" "$package_dir/manifest.txt" >/dev/null
@@ -23,7 +26,7 @@ consumer_dir="$package_dir/consumer"
 mkdir "$consumer_dir"
 cd "$consumer_dir"
 npm init --yes >/dev/null
-npm install --ignore-scripts "$package_dir/$package_file" >/dev/null
+perl -e 'alarm shift; exec @ARGV' "${command_timeout%s}" npm install --ignore-scripts "$package_dir/$package_file" >/dev/null
 node --input-type=module <<'EOF'
 import { checkEvidence, validateEvidenceReport } from 'skill-ci-evidence-skill';
 
